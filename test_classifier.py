@@ -185,6 +185,12 @@ class AIUse(unittest.TestCase):
         r = aiuse.review(opt)
         self.assertEqual(r["suggested"], "optional")
         self.assertEqual(r["systems"], ["Claude (in a container)"])
+        fork = make_soft(tmp, "Fork", {                     # a per-program claude-docker fork
+            "fork_app.py": "import research\n", **files,
+            "research.py": 'import shutil\nLAUNCHER = "claude-familyshrub-docker"\n'
+                           "def launcher():\n    return shutil.which(LAUNCHER)\n"})
+        rf = aiuse.review(fork)
+        self.assertEqual((rf["suggested"], rf["systems"]), ("optional", ["Claude (in a container)"]))
         req = make_soft(tmp, "Req", {"req_app.py": "import anthropic\n",
                                      "b.py": "from anthropic import Anthropic\n"})
         self.assertEqual(aiuse.review(req)["suggested"], "required")

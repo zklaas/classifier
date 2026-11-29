@@ -85,7 +85,8 @@ JS_PACKAGES = {
 }
 TEXT_SIGNS = [
     # command-line assistants started by the program
-    (r"""["'](claude-docker|claude-classifier-docker)["']""", "Claude (in a container)"),
+    # claude-docker and its per-program forks (claude-classifier-docker, claude-<name>-docker)
+    (r"""["']claude-(?:[a-z0-9]+-)*docker["']""", "Claude (in a container)"),
     (r"""\[\s*["']claude["']\s*,|which\(\s*["']claude["']\s*\)|["']claude\s+-p\b""",
      "Claude (Claude Code command line)"),
     (r"""\[\s*["'](codex|openai)["']\s*,|which\(\s*["']codex["']\s*\)""",
