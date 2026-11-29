@@ -264,6 +264,25 @@ class Catalogue(unittest.TestCase):
         self.assertIn("Type these into a **terminal**", text)
         self.assertIn("Download ZIP", text)
         self.assertNotIn("untested", text)
+        self.assertIn("Open-source, vibe-coded software", text)
+        self.assertIn("**Vibe-coded:** made by ", text)          # every entry says how it was made
+        self.assertNotIn("**AI:**", text)
+        self.assertNotIn("AI when running", text)
+        self.assertIn("The programs themselves are not AI", text)
+        sw0 = {"ai": {"level": "none"}}
+        self.assertEqual(catalogue.connects_line(sw0), "No.")
+        self.assertEqual(catalogue.connects_line({"ai": {"level": "optional", "what": "research"},
+                                                  "ai_review": {"systems": ["Claude (in a container)"]}}),
+                         "Only an optional part does, to Claude (research); the rest works without it.")
+        from classifier import publish
+        rd = "# Shown\n\nThe Shown program.\n"
+        noted = publish.with_ai_notice(rd, {"licensor": "Ann"})
+        self.assertIn("> **Vibe-coded:** made by Ann with Claude", noted)
+        self.assertTrue(noted.startswith("# Shown\n\n" + publish.AI_NOTICE_MARK))
+        self.assertEqual(publish.with_ai_notice(noted, {"licensor": "Ann"}), noted)
+        (tmp / "Noted").mkdir()
+        (tmp / "Noted" / "README.md").write_text(noted)
+        self.assertEqual(catalogue.readme_summary(tmp / "Noted"), "The Shown program.")
         dl = catalogue.entry(reg.software["Shown"], st["Shown"], None,
                              [("Windows", "https://x/a.exe"), ("Linux", "https://x/a.AppImage")])
         self.assertIn("**Download the program** (executable: double-click to install and run, "

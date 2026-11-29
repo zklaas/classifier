@@ -1,5 +1,8 @@
 # Classifier
 
+<!-- classifier:ai-notice -->
+> **Vibe-coded:** made by Zachary Klaas with Claude (an artificial intelligence system made by Anthropic) writing the code. See the AI disclosure in [LICENSE](LICENSE).
+
 **A Linux tool for developers.** Classifier runs on Linux only. The software it looks
 after can be for any operating system: it records Windows, macOS and other platform
 support, and writes installers' instructions for them. Classifier itself stays on Linux,

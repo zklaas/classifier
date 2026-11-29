@@ -340,6 +340,13 @@ def publish(sw: dict, settings: dict, dest: dict, *, visibility: str = "private"
         tp = licences.third_party(sw)
         if tp:
             (target / "THIRD-PARTY.md").write_text(tp, encoding="utf-8")
+        readme = target / "README.md"
+        if readme.is_file() and licences.check(Path(sw["path"]), settings.get(
+                "ai_system", "Claude")).get("status") == "ok":
+            text = readme.read_text(encoding="utf-8", errors="replace")
+            new = with_ai_notice(text, settings)
+            if new != text:
+                readme.write_text(new, encoding="utf-8")
         _write_gitignore(target, pl)
 
         _git(clone, "add", "-A")
@@ -520,6 +527,34 @@ def remote_only(dest: dict, snap: dict | None, pl: dict) -> list[str]:
         "LICENSE", "THIRD-PARTY.md", "PLATFORMS.md", ".gitignore"}
     return sorted(f[len(prefix):] for f in files
                   if f.startswith(prefix) and f[len(prefix):] not in have)
+
+
+AI_NOTICE_MARK = "<!-- classifier:ai-notice -->"
+
+
+def with_ai_notice(text: str, settings: dict) -> str:
+    """README text with the vibe-coded notice under its title (replacing an older
+    notice).  Readers who land on the repository should see how it was made."""
+    notice = (f"{AI_NOTICE_MARK}\n> **Vibe-coded:** {catalogue.vibe_line(settings)} "
+              "See the AI disclosure in [LICENSE](LICENSE).")
+    lines = text.splitlines()
+    if AI_NOTICE_MARK in lines:                          # replace the old notice
+        i = lines.index(AI_NOTICE_MARK)
+        j = i + 1
+        while j < len(lines) and lines[j].startswith(">"):
+            j += 1
+        lines[i:j] = notice.splitlines()
+    else:
+        at = 0
+        if lines and lines[0].startswith("# "):
+            at = 1
+            while at < len(lines) and not lines[at].strip():
+                at += 1
+            lines[at:at] = notice.splitlines() + [""]
+        else:
+            lines[0:0] = notice.splitlines() + [""]
+    out = "\n".join(lines)
+    return out + ("\n" if text.endswith("\n") or not text else "")
 
 
 def default_message(sw: dict, pl: dict, settings: dict) -> str:
