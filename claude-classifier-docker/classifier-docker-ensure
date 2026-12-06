@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# docker-ensure — make sure `docker` actually works before a Docker-backed tool
+# (claude-classifier-docker) tries to use it.
+#
+# Two different failures look the same to a caller ("docker info fails"):
+#
+#   1. Daemon down. Fix: start it.
+#        WSL (no systemd):     sudo service docker start
+#        native (systemd):     sudo systemctl start docker
+#      Needs a password, so we pop a *visible* terminal to run it (Classifier launches
+#      tools detached with output to /dev/null, so a silent prompt is invisible).
+#
+#   2. Permission denied on /var/run/docker.sock. The daemon is fine; the calling
+#      user just isn't in the `docker` group *in this login session* yet. This
+#      CANNOT be fixed from here — it needs a fresh login (or reboot). We pop a
+#      terminal that explains that and, if needed, adds the group.
+#
+# Exit 0 once `docker info` works; non-zero otherwise.
+
+set -uo pipefail
+
+# Already working? Nothing to do.
+if docker info >/dev/null 2>&1; then
+    exit 0
+fi
+
+ERR="$(docker info 2>&1 || true)"
+
+# Pick a terminal to show messages / prompts in.
+TERM_BIN=""
+for t in xterm x-terminal-emulator gnome-terminal konsole; do
+    command -v "$t" >/dev/null 2>&1 && { TERM_BIN="$t"; break; }
+done
+_popup() {  # $1 = bash snippet to run in a visible window
+    if [ -n "$TERM_BIN" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        case "$(basename "$TERM_BIN")" in
+            xterm) "$TERM_BIN" -title "Docker" -geometry 90x16 \
+                       -bg "#1e1e1e" -fg "#d4d4d4" -e bash -lc "$1" >/dev/null 2>&1 & ;;
+            *)     "$TERM_BIN" -e bash -lc "$1" >/dev/null 2>&1 & ;;
+        esac
+    else
+        bash -lc "$1" >/dev/null 2>&1 || true
+    fi
+}
+
+case "$ERR" in
+    *"permission denied"*|*"dial unix /var/run/docker.sock: connect: permission denied"*)
+        # Case 2 — group/session problem.
+        ADD_GRP=""
+        id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker || \
+            getent group docker 2>/dev/null | grep -q "\b$(id -un)\b" || \
+            ADD_GRP="echo '>>> Adding you to the docker group (password may be asked)...'; sudo usermod -aG docker \"\$USER\";"
+        _popup "$ADD_GRP \
+echo; \
+echo '>>> Docker is running, but this desktop session does not have the'; \
+echo '    docker group yet. LOG OUT and back in (or reboot), then re-launch.'; \
+echo; echo '>>> After that, build the image once:  claude-classifier-docker --rebuild'; \
+echo; echo 'Press Enter to close.'; read _"
+        exit 1
+        ;;
+esac
+
+# Case 1 — daemon down. Start it (systemd if present, else service).
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    START="sudo systemctl start docker"
+else
+    START="sudo service docker start"
+fi
+_popup "echo '>>> Docker is not running. Starting it now...'; \
+echo '>>> Enter your password if prompted.'; echo; \
+$START; echo; echo '>>> Done. This window will close shortly.'; sleep 3"
+
+# Wait up to ~90s for it to come up (time to type a password).
+for _ in $(seq 1 90); do
+    docker info >/dev/null 2>&1 && exit 0
+    sleep 1
+done
+exit 1

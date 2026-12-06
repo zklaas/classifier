@@ -1,0 +1,4 @@
+# The build context is this folder, but the image needs only the Dockerfile.
+# Keep the lists, the policy and the proxy files out of it.
+*
+!Dockerfile

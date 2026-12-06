@@ -116,13 +116,16 @@ ticked.</p>
 
 GUIDE_HTML = """
 <h2>Classifier</h2>
-<p><b>A Linux tool for developers.</b> Classifier sorts your software into
+<p><b>A tool for developers.</b> Classifier sorts your software into
 <b>Development Groups</b>, decides which of it is <b>Cleared</b> to carry an open-source
 licence, writes that licence, and checks that GitHub matches.</p>
-<p>Classifier itself runs on Linux only; the software it looks after can be for any
-operating system (see the Platforms tab). It needs Python 3 and PyQt6, the
+<p>Classifier runs on Linux, Windows and macOS; the software it looks after can be for
+any operating system (see the Platforms tab). It needs Python 3 and PyQt6, the
 <code>gh</code> and <code>git</code> commands for the GitHub features, and Docker for
-<i>Review with Claude</i>.</p>
+<i>Review with Claude</i>: Docker Engine on Linux, Docker Desktop on Windows and macOS.
+On Windows, Docker Desktop depends on WSL2 (the Windows Subsystem for Linux, version 2),
+which its installer sets up. Claude's review opens in a window of its own: a terminal
+window on Linux, a console window on Windows and a Terminal window on macOS.</p>
 
 <h3>1. Find your software</h3>
 <p><b>Find software</b> registers every folder with code in your software folders
@@ -295,7 +298,10 @@ replaced at the next automatic update.</p>
 whether the sign-in is current. <b>Sign in to Claude…</b> does it in three
 steps without any terminal: Classifier prepares the sign-in page and opens it in your
 browser; you approve there; you paste the code the page shows into Classifier and press
-<i>Finish signing in</i>. Classifier then saves the sign-in.</p>
+<i>Finish signing in</i>. Classifier then saves the sign-in. On Windows the sign-in
+opens in a Claude window of its own instead: press Enter there to choose your Claude
+account, open the link it shows, approve, paste the code back into that window, press
+Enter, then type <code>/exit</code> and press Enter.</p>
 
 <h3>From a terminal</h3>
 <pre>classifier                 the window

@@ -1,0 +1,2 @@
+# Hosts a claude-classifier-docker session may reach besides Anthropic's.
+# Classifier's reviews need none.

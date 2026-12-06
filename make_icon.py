@@ -84,7 +84,11 @@ def main():
     img.save(OUT / "classifier.png")
     for size in (256, 128, 64, 48):
         img.resize((size, size), Image.LANCZOS).save(OUT / f"classifier-{size}.png")
-    print(f"Wrote {OUT}/classifier.png and smaller sizes")
+    # Windows (.ico, the Start-menu shortcut) and macOS (.icns, the app bundle)
+    img.save(OUT / "classifier.ico",
+             sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    img.resize((1024, 1024), Image.LANCZOS).save(OUT / "classifier.icns")
+    print(f"Wrote {OUT}/classifier.png, smaller sizes, classifier.ico and classifier.icns")
 
 
 if __name__ == "__main__":

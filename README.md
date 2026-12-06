@@ -3,11 +3,13 @@
 <!-- classifier:ai-notice -->
 > **Vibe-coded:** made by Zachary Klaas with Claude (an artificial intelligence system made by Anthropic) writing the code. See the AI disclosure in [LICENSE](LICENSE).
 
-**A Linux tool for developers.** Classifier runs on Linux only. The software it looks
-after can be for any operating system: it records Windows, macOS and other platform
-support, and writes installers' instructions for them. Classifier itself stays on Linux,
-because its licence texts come from Linux's `/usr/share/common-licenses` and *Review
-with Claude* runs Claude in a Linux Docker container.
+A tool for developers that sorts software into Development Groups, clears it for an
+open-source licence and keeps GitHub in line. It runs on Linux, Windows and macOS: the
+claude-docker container behind *Review with Claude* now works with Docker Desktop on
+Windows (which needs WSL2) and macOS.
+
+The software it looks after can be for any operating system: it records Windows, macOS
+and other platform support, and writes installers' instructions for them.
 
 ## Download
 
@@ -16,16 +18,23 @@ Ready-to-run downloads (executable programs), with nothing else to install:
 * **Linux:** [Classifier-Linux-x86_64.AppImage](https://github.com/zklaas/classifier/releases/latest/download/Classifier-Linux-x86_64.AppImage)
 
 The [release page](https://github.com/zklaas/classifier/releases/latest) says how to run it.
-To install from the source code at the command line instead, see below.
+On Windows and macOS, or to install from the source code on Linux, see below.
 
 Sorts your software into **Development Groups**, decides which of it is **Cleared**
 for an open-source licence, writes that licence (with an AI disclosure naming Claude),
 records which operating systems each one supports, and keeps GitHub in line.
 
 Run `classifier` for the window, or `classifier --help` for the terminal commands.
-Install with `./install.sh` (launcher, desktop entry and icon, and
-`claude-classifier-docker`). Needs a Linux desktop with Python 3 and PyQt6, the `gh`
-CLI and `git` for the GitHub features, and Docker for *Review with Claude*.
+It needs Python 3.10 or newer and PyQt6, the `gh` CLI and `git` for the GitHub features,
+and Docker for *Review with Claude*. To install:
+
+- **Linux** (terminal): `./install.sh` installs the `classifier` command, the desktop entry
+  and icon, and `claude-classifier-docker`. Docker Engine and xterm for *Review with Claude*.
+- **Windows** (PowerShell): `powershell -ExecutionPolicy Bypass -File install.ps1` — see
+  [WINDOWS.md](WINDOWS.md). *Review with Claude* needs Docker Desktop, which on Windows
+  **depends on WSL2** (the Windows Subsystem for Linux, version 2).
+- **macOS** (Terminal): `bash install-macos.sh` — see [MACOS.md](MACOS.md). *Review with
+  Claude* needs Docker Desktop.
 
 ## Development Groups
 
@@ -51,7 +60,8 @@ following the language's logic, open-source (with a named open licence), or excl
 from release. Unknown or non-open origin blocks clearance.
 
 **Review with Claude…** opens Claude in `claude-classifier-docker` on the folder
-(read-only; it writes only `.classifier-review/review.json`). Its verdicts are shown
+(read-only; it writes only `.classifier-review/review.json`), in a window of its own: an
+xterm on Linux, a console window on Windows, a Terminal window on macOS. Its verdicts are shown
 as suggestions until accepted.
 
 ## AI when running
@@ -137,21 +147,28 @@ catalogue --publish` does it by hand).
 
 ## claude-classifier-docker
 
-`claude-classifier-docker/make.py` generates it from ZIS's `claude-docker`: same
-lock-down and the same Claude sign-in (its credentials file is a link to
-claude-docker's; `--own-login` keeps a separate one), its own config, policy, session
-data and Docker images (`claude-classifier-docker:latest` and
-`claude-classifier-docker-proxy:latest`, so a newer claude-docker rebuilding its own
-image never forces Classifier's to be rebuilt, or the other way round). Windows are sized to fit the screen. Re-run `make.py` after ZIS's
-claude-docker changes. make.py also fixes a ZIS quirk on GNOME/Wayland: the window
-could start two terminals (one half-size on top). **Sign in to Claude…** (Provenance
-tab, `classifier/signin.py`) signs in without the terminal: it runs Claude on `/login`
-in a pseudo-terminal, shows the link with an Open button, takes the pasted code, and
-ends the session so the sign-in is saved.
+Classifier's own copy of claude-docker, maintained in `claude-classifier-docker/`: the
+same lock-down (the launch folder read-only, one folder writable, the network limited
+to Anthropic through a proxy container, a policy the session cannot change), with its
+own config, policy, sign-in, session data and Docker images
+(`claude-classifier-docker:latest` and `claude-classifier-docker-proxy:latest`). Its build
+files are in that folder; `claude-classifier-docker/install.sh` installs it on Linux, and
+`python claude-classifier-docker --install` (run by `install.ps1` and `install-macos.sh`)
+on Windows and macOS, with Docker Desktop (on Windows that needs WSL2).
+`claude-classifier-docker --selftest` checks each protection. **Sign in to Claude…**
+(Provenance tab, `classifier/signin.py`) signs in without the terminal: it runs Claude on
+`/login` in a pseudo-terminal, shows the link with an Open button, takes the pasted code,
+and ends the session so the sign-in is saved. On Windows, which has no pseudo-terminal,
+the sign-in opens in a Claude console window instead.
 
 ## Files
 
-- Registry: `~/.config/classifier/registry.json` (`CLASSIFIER_CONFIG` overrides the folder)
+- Registry: `registry.json` in `~/.config/classifier` (Linux), `%APPDATA%\Classifier`
+  (Windows) or `~/Library/Application Support/Classifier` (macOS); `CLASSIFIER_CONFIG`
+  overrides the folder
+- Licence texts: Linux's `/usr/share/common-licenses` where it exists; otherwise the
+  official text is fetched once (gnu.org, apache.org, mozilla.org) and kept in
+  Classifier's data folder
 - `classifier/`: `model.py` (groups, clearance), `scanner.py`, `licences.py`,
   `platforms.py`, `github.py`, `releases.py`, `review.py`, `gui.py`, `cli.py`, `helptext.py`
 - Tests: `python3 -m unittest test_classifier` (no network)

@@ -1,7 +1,8 @@
 """The registry of software and the rules that turn it into Development Groups.
 
-Everything Classifier knows lives in one JSON file
-(~/.config/clearance/registry.json).  Nothing here talks to GitHub or reads a
+Everything Classifier knows lives in one JSON file, registry.json in CONFIG_DIR
+(~/.config/classifier on Linux, %APPDATA%\\Classifier on Windows,
+~/Library/Application Support/Classifier on macOS).  Nothing here talks to GitHub or reads a
 software folder; scanner.py, licences.py and github.py do that.
 """
 
@@ -10,13 +11,57 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-CONFIG_DIR = Path(os.environ.get("CLASSIFIER_CONFIG",
-                                 Path.home() / ".config" / "classifier"))
+HOME = Path.home()
+WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+
+
+def _folders():
+    """(config, data) of Classifier on this OS."""
+    if WINDOWS:
+        base = Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming") / "Classifier"
+        return base, base
+    if MACOS:
+        base = HOME / "Library" / "Application Support" / "Classifier"
+        return base, base
+    return HOME / ".config" / "classifier", HOME / ".local" / "share" / "classifier"
+
+
+CONFIG_DIR = Path(os.environ.get("CLASSIFIER_CONFIG") or _folders()[0])
 REGISTRY = CONFIG_DIR / "registry.json"
-DATA_DIR = Path.home() / ".local" / "share" / "classifier"
+DATA_DIR = _folders()[1]
+
+
+def bin_dir() -> Path:
+    """Where Classifier's installers put commands (classifier, claude-classifier-docker)."""
+    if WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local") / "Programs" / "Classifier" / "bin"
+    return HOME / ".local" / "bin"
+
+
+def _extend_path():
+    """Add the folders that hold git, gh, docker and claude-classifier-docker to PATH,
+    for this process and everything it starts. An app opened from the macOS Finder
+    gets only /usr/bin:/bin:/usr/sbin:/sbin, without Homebrew's or Docker's folders."""
+    if WINDOWS:
+        pf = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        extra = [pf / "Docker" / "Docker" / "resources" / "bin", pf / "GitHub CLI", pf / "Git" / "cmd"]
+    elif MACOS:
+        extra = [Path("/usr/local/bin"), Path("/opt/homebrew/bin"), HOME / ".docker" / "bin",
+                 Path("/Applications/Docker.app/Contents/Resources/bin")]
+    else:
+        extra = []
+    have = os.environ.get("PATH", "").split(os.pathsep)
+    add = [str(p) for p in [bin_dir(), *extra] if p.is_dir() and str(p) not in have]
+    if add:
+        os.environ["PATH"] = os.pathsep.join(add + [h for h in have if h])
+
+
+_extend_path()
 
 # --- Development Groups ----------------------------------------------------
 
@@ -317,7 +362,7 @@ def now() -> str:
 
 def gh_path() -> str | None:
     import shutil
-    for c in (shutil.which("gh"), str(Path.home() / ".local" / "bin" / "gh")):
+    for c in (shutil.which("gh"), str(HOME / ".local" / "bin" / "gh")):
         if c and Path(c).exists():
             return c
     return None

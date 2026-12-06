@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """claude-classifier-docker — run Claude Code in a locked-down Docker container.
 
-(Generated from ZIS claude-docker by Classifier/claude-classifier-docker/make.py: its own config, policy and images; the sign-in of claude-docker.)
+Classifier's own copy of claude-docker, maintained here: its own images, config,
+sign-in and policy. Classifier uses it for "Review with Claude": the software's
+folder read-only, one review folder writable, and the network limited to Anthropic.
 
 Usage:
   claude-classifier-docker                  Claude in this terminal, on the local folder
@@ -40,10 +42,18 @@ Commands run on this machine (never from inside a container):
   --default-model NAME  set your default without the menu
   --upgrade             rebuild the images with the newest Claude Code
   --selftest            check the protections one by one
+  --install             install from this folder (Windows, macOS; Linux: install.sh)
 
-The launch folder is DIR if given, else CLAUDE_CLASSIFIER_DOCKER_WORKSPACE (ZIS sets it),
-else ~/.config/claude-classifier-docker/default-workspace — the local folder, i.e. where ZIS
-is installed (the install writes it). Your home folder, the
+Windows and macOS (Docker Desktop; on Windows that needs WSL2): the terminal mode,
+--selftest and the commands above work; the Claude window (--gui) needs
+Linux. Settings and data live in %APPDATA% and %LOCALAPPDATA% on Windows, and in
+~/Library/Application Support (cache: ~/Library/Caches) on macOS, instead of
+~/.config, ~/.local/share and ~/.cache. Install there with:
+  python claude-classifier-docker --install
+
+The launch folder is DIR if given (Classifier always names the software's folder), else
+CLAUDE_CLASSIFIER_DOCKER_WORKSPACE, else ~/.config/claude-classifier-docker/default-workspace
+(the install writes it). Your home folder, the
 Windows profile folder and whole drives are refused.
 """
 
@@ -66,9 +76,54 @@ import urllib.request
 from pathlib import Path
 
 HOME = Path.home()
-CONF = HOME / ".config" / "claude-classifier-docker"          # also the image build context
-DATA = HOME / ".local" / "share" / "claude-classifier-docker"  # login, runs, pending memory
-CACHE = HOME / ".cache" / "claude-classifier-docker"
+WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+NAME = "claude-classifier-docker"
+HOME = Path.home()
+
+
+def _folders():
+    """(config, data, cache) for this OS. CONF is also the image build context;
+    DATA holds the login, runs and pending memory."""
+    if WINDOWS:
+        roaming = Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
+        local = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
+        return roaming / NAME, local / NAME, local / NAME / "Cache"
+    if MACOS:
+        support = HOME / "Library" / "Application Support" / NAME
+        return support / "Config", support / "Data", HOME / "Library" / "Caches" / NAME
+    return HOME / ".config" / NAME, HOME / ".local" / "share" / NAME, HOME / ".cache" / NAME
+
+
+CONF, DATA, CACHE = _folders()
+
+
+def _no_window() -> dict:
+    """Windows, run without a console (Classifier starts this with pythonw):
+    docker is a console program, and each call would flash a console window up
+    unless told not to make one."""
+    if not WINDOWS:
+        return {}
+    try:
+        import ctypes
+        if ctypes.windll.kernel32.GetConsoleWindow():
+            return {}
+    except (AttributeError, OSError):
+        return {}
+    return {"creationflags": 0x08000000}                # CREATE_NO_WINDOW
+
+
+NO_WINDOW = _no_window()
+if WINDOWS:
+    # Files written here are read inside the Linux containers (the proxy's host
+    # lists, the brief, settings): keep Linux line endings, which Python would
+    # otherwise turn into Windows ones (a host list line "api.anthropic.com\r"
+    # matches no host).
+    _write_text = Path.write_text
+
+    def _write_text_lf(self, data, encoding=None, errors=None, newline="\n"):
+        return _write_text(self, data, encoding=encoding, errors=errors, newline=newline)
+    Path.write_text = _write_text_lf
 RUNS = DATA / "run"
 PENDING = DATA / "memory-pending"
 INPUTS = DATA / "session-inputs"
@@ -100,7 +155,7 @@ CLAUDE_BACKGROUND_HOSTS = {"downloads.claude.ai", "raw.githubusercontent.com",
                            "storage.googleapis.com", "http-intake.logs.us5.datadoghq.com",
                            "browser-intake-us5-datadoghq.com", "mcp-proxy.anthropic.com",
                            "bridge.claudeusercontent.com"}
-TITLE = "Claude window"            # zis/winplace.py snaps on exactly this title
+TITLE = "Claude window"            # the window's title
 
 MODELS = [
     ("claude-opus-5-5", "Opus 5.5: the newest Opus (built-in default)"),
@@ -203,7 +258,7 @@ def list_lines(path: Path) -> list[str]:
 
 
 def docker(*args, check=False, quiet=True, **kw):
-    return subprocess.run(["docker", *args], check=check, text=True,
+    return subprocess.run(["docker", *args], check=check, text=True, **NO_WINDOW,
                           stdout=subprocess.PIPE if quiet else None,
                           stderr=subprocess.PIPE if quiet else None, **kw)
 
@@ -218,6 +273,18 @@ def rmtree(path: Path):
 
 
 def pid_alive(pid: int) -> bool:
+    if WINDOWS:
+        # os.kill(pid, 0) is not a check on Windows: it sends Ctrl+C (signal 0 is
+        # CTRL_C_EVENT). Ask Windows whether the process still runs instead.
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() == 5          # access denied: it exists
+        code = ctypes.c_ulong()
+        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+        k32.CloseHandle(h)
+        return bool(ok) and code.value == 259            # STILL_ACTIVE
     try:
         os.kill(pid, 0)
         return True
@@ -293,10 +360,53 @@ def cmd_models():
 
 
 # ───────────────────────────── docker and images ────────────────────────────
+def docker_desktop_hint() -> str:
+    if WINDOWS:
+        return ("Install Docker Desktop (https://docs.docker.com/desktop/setup/install/windows-install/); "
+                "it needs WSL2, which its installer sets up (or: wsl --install). Then start it.")
+    return ("Install Docker Desktop (https://docs.docker.com/desktop/setup/install/mac-install/), "
+            "then start it.")
+
+
+def start_docker_desktop() -> bool:
+    """Start Docker Desktop and wait for it (up to 3 minutes). True when it answers."""
+    try:
+        if WINDOWS:
+            exe = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"
+            if not exe.is_file():
+                return False
+            subprocess.Popen([str(exe)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=0x00000008)   # DETACHED_PROCESS
+        else:
+            if subprocess.run(["open", "-a", "Docker"], capture_output=True).returncode != 0:
+                return False
+    except OSError:
+        return False
+    say(f"{NAME}: starting Docker Desktop (this can take a minute)…", err=True)
+    end = time.time() + 180
+    while time.time() < end:
+        if docker("info").returncode == 0:
+            return True
+        time.sleep(3)
+    return False
+
+
 def ensure_docker():
+    if not shutil.which("docker"):
+        raise Refused("Docker is not installed. " + (
+            docker_desktop_hint() if WINDOWS or MACOS else
+            "Install it with: sudo apt install -y docker.io && sudo usermod -aG docker $USER "
+            "(then log in again)"))
     if docker("info").returncode == 0:
         return
-    if subprocess.run(["docker-ensure"]).returncode != 0 or docker("info").returncode != 0:
+    if WINDOWS or MACOS:
+        if start_docker_desktop():
+            return
+        raise Refused("Docker Desktop is not running and could not be started. Start Docker "
+                      "Desktop, wait until it says it is running, and try again. "
+                      + ("(On Windows it needs WSL2: if Docker Desktop reports a WSL problem, "
+                         "run  wsl --update  in PowerShell.)" if WINDOWS else ""))
+    if subprocess.run(["classifier-docker-ensure"]).returncode != 0 or docker("info").returncode != 0:
         raise Refused("the Docker daemon is not running and could not be started. "
                       "Start it with: sudo systemctl start docker (WSL: sudo service docker start)")
 
@@ -483,19 +593,34 @@ def refused_workspace(ws: Path):
     """Why WS may not be a launch folder, or None."""
     home = HOME.resolve()
     s = str(ws)
+    if WINDOWS and re.match(r"^[A-Za-z]:\\", s):
+        s = s[2:]                                   # the drive letter's colon is fine
     if ":" in s:
         return "its path contains ':', which Docker cannot mount"
-    if ws == Path("/") or ws == home:
-        return "it is / or your home folder"
+    if ws == Path(ws.anchor) or ws == home:
+        return "it is / (a whole drive) or your home folder"
     parts = ws.parts
-    if parts[:2] == ("/", "mnt") and (len(parts) <= 3 or (
+    if WINDOWS:
+        if len(parts) == 2 and parts[1].lower() == "users":
+            return "it is the Windows users folder"
+        if s.startswith("\\\\"):
+            return "it is a network share, which Docker Desktop cannot mount"
+    elif MACOS:
+        if ws == Path("/Users") or (parts[:2] == ("/", "Volumes") and len(parts) <= 3):
+            return "it is a whole drive or the users folder"
+    elif parts[:2] == ("/", "mnt") and (len(parts) <= 3 or (
             len(parts) <= 5 and len(parts) >= 4 and parts[3].lower() == "users")):
         return "it is a whole drive or the Windows users / profile folder"
-    for sensitive in (home / ".claude", home / ".ssh", home / ".config", DATA.resolve()):
-        if sensitive.is_relative_to(ws):
-            return f"it contains {sensitive}"
-        if ws.is_relative_to(sensitive):
-            return f"it is inside {sensitive}"
+    sensitive = [home / ".claude", home / ".ssh", home / ".config", DATA.resolve(), CONF.resolve()]
+    if WINDOWS:
+        sensitive.append(home / "AppData")
+    if MACOS:
+        sensitive.append(home / "Library")
+    for place in sensitive:
+        if place.is_relative_to(ws):
+            return f"it contains {place}"
+        if ws.is_relative_to(place):
+            return f"it is inside {place}"
     return None
 
 
@@ -509,8 +634,8 @@ def resolve_workspace(arg):
         if not lines:
             raise Refused(
                 "no launch folder: none was given and the local folder is not set.\n"
-                f"Put the folder ZIS is installed in into {DEFAULT_WS_FILE}, e.g.\n"
-                f"  echo /path/to/the/zis/folder > {DEFAULT_WS_FILE}\n"
+                f"Put a folder into {DEFAULT_WS_FILE}, e.g.\n"
+                f"  echo ~/Documents/Classifier > {DEFAULT_WS_FILE}\n"
                 "or name one: claude-classifier-docker DIR")
         raw, source = os.path.expanduser(os.path.expandvars(lines[0])), str(DEFAULT_WS_FILE)
     ws = Path(raw).expanduser().resolve()
@@ -1142,7 +1267,8 @@ def run_session(run_id) -> int:
         if proc and proc.poll() is None:
             proc.terminate()
 
-    signal.signal(signal.SIGHUP, on_hup)
+    if hasattr(signal, "SIGHUP"):                       # none on Windows
+        signal.signal(signal.SIGHUP, on_hup)
     signal.signal(signal.SIGTERM, on_hup)
     signal.signal(signal.SIGINT, signal.SIG_IGN)       # Ctrl+C belongs to Claude
     rc = 1
@@ -1195,7 +1321,7 @@ XTERM_CLASS = "classifier"
 
 def xterm_argv(title, command):
     # Linux version: -class (not just -name) so GNOME Shell's WM_CLASS match hits
-    # classifier.desktop (and the ZIS icon) instead of the stock
+    # classifier.desktop (and Classifier's icon) instead of the stock
     # debian-xterm.desktop. -class renames the resource class, so every XTerm*
     # resource is also given under the new class or the lockdown would not apply.
     argv = ["xterm", "-name", XTERM_CLASS, "-class", XTERM_CLASS, "-title", title]
@@ -1206,7 +1332,7 @@ def xterm_argv(title, command):
 
 
 def show_error_window(msg):
-    """Under --gui with nobody watching the output (ZIS), a refusal must be seen."""
+    """Under --gui with nobody watching the output (Classifier), a refusal must be seen."""
     if sys.stderr.isatty() or not os.environ.get("DISPLAY") or not shutil.which("xterm"):
         return
     script = 'printf "%s\\n\\n" "$1"; printf "Press Enter to close. "; read x'
@@ -1258,8 +1384,8 @@ what is hidden, the model.</td></tr>
 
 <h3>Commands (in a terminal on this machine)</h3>
 <table cellpadding="4" width="100%">
-<tr><td><code>claude-classifier-docker</code></td><td>Claude in the terminal, on the local folder (where
-ZIS is installed)</td></tr>
+<tr><td><code>claude-classifier-docker</code></td><td>Claude in the terminal, on the local folder (the
+default launch folder)</td></tr>
 <tr><td><code>claude-classifier-docker --gui [DIR]</code></td><td>this window</td></tr>
 <tr><td><code>--write SUBDIR</code></td><td>make a subfolder of the launch folder writable
 (repeatable; <code>.</code> = all of it)</td></tr>
@@ -1814,7 +1940,7 @@ def run_window(run_id) -> int:
     # Linux version: GNOME Shell takes a window's dash/taskbar/Alt-Tab icon ONLY
     # from the installed .desktop its WM_CLASS / app id matches (setWindowIcon is
     # ignored there), so name this window classifier before Qt starts;
-    # zis/make-desktop-files.py installs classifier.desktop + its icon.
+    # Classifier's install-desktop.sh installs classifier.desktop + its icon.
     os.environ.setdefault("RESOURCE_NAME", "classifier")
     app = QApplication([sys.argv[0]])
     app.setApplicationName("claude-classifier-docker")
@@ -1870,6 +1996,9 @@ def cmd_launch(args, resume=None) -> int:
     reap_stale()
     build_images(bool(args.upgrade))
     version_notice()
+    if args.gui and (WINDOWS or MACOS):
+        raise Refused("the Claude window (--gui) needs Linux (X11 and xterm). On Windows and "
+                      "macOS, run it without --gui: Claude then runs in this terminal.")
     run_id, meta = prepare(args, resume=resume)
     if args.gui:
         if not shutil.which("xterm"):
@@ -2053,8 +2182,17 @@ def cmd_selftest() -> int:
     srv.bind(("0.0.0.0", 0))
     srv.listen(5)
     port = srv.getsockname()[1]
-    addrs = subprocess.run(["hostname", "-I"], text=True, capture_output=True).stdout.split()
-    addrs = list(dict.fromkeys([a for a in addrs if ":" not in a] + ["172.17.0.1"]))
+    if WINDOWS or MACOS:
+        # this machine's own addresses, and Docker Desktop's address for it
+        try:
+            addrs = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            addrs = []
+        addrs += ["192.168.65.254"]
+    else:
+        addrs = subprocess.run(["hostname", "-I"], text=True, capture_output=True).stdout.split()
+    addrs = list(dict.fromkeys([a for a in addrs if ":" not in a and not a.startswith("127.")]
+                               + ["172.17.0.1"]))
     targets = " ".join(f"{a}:{port}" for a in addrs)
     ns = argparse.Namespace(workspace=str(ws), write=["w"], allow_host=["docs.python.org"], prompt_file=None,
                             brief_file=None, settings_file=None, model=None, gui=False,
@@ -2086,7 +2224,8 @@ def cmd_selftest() -> int:
                 time.sleep(0.3)
         t = threading.Thread(target=watcher, daemon=True)
         t.start()
-        out = subprocess.run(["docker", *a], text=True, capture_output=True, timeout=600).stdout
+        out = subprocess.run(["docker", *a], text=True, capture_output=True, timeout=600,
+                             **NO_WINDOW).stdout
         stop.set()
         log = (CACHE / "proxy-logs" / run_id / "access.log")
         acc = log.read_text(errors="replace") if log.is_file() else ""
@@ -2122,18 +2261,29 @@ def cmd_selftest() -> int:
                        + " V11 the test's own containers, networks and run folders are gone"
                        + (f" ({len(leftovers)} containers, {len(nets)} networks)" if leftovers or nets else ""))
         # refusals
-        for bad_ws in (str(HOME), "/mnt/c/Users", "/"):
+        if WINDOWS:
+            drive = HOME.anchor                                  # e.g. C:\\
+            bad = (str(HOME), drive + "Users", drive)
+        elif MACOS:
+            bad = (str(HOME), "/Users", "/")
+        else:
+            bad = (str(HOME), "/mnt/c/Users", "/")
+        for bad_ws in bad:
             try:
                 resolve_workspace(bad_ws)
                 results.append(f"FAIL V4 {bad_ws} was accepted as a launch folder")
             except Refused:
                 results.append(f"PASS V4 {bad_ws} refused as a launch folder")
-        (ws / "link").symlink_to(ws / "w")
         try:
-            resolve_writes(ws.resolve(), ["link"])
-            results.append("FAIL V4 a symlinked --write folder was accepted")
-        except Refused:
-            results.append("PASS V4 a symlinked --write folder is refused")
+            (ws / "link").symlink_to(ws / "w", target_is_directory=True)
+        except OSError:          # Windows allows symlinks only with Developer Mode or admin
+            results.append("SKIP V4 symlinked --write folder (this machine cannot make symlinks)")
+        else:
+            try:
+                resolve_writes(ws.resolve(), ["link"])
+                results.append("FAIL V4 a symlinked --write folder was accepted")
+            except Refused:
+                results.append("PASS V4 a symlinked --write folder is refused")
         del live_runs
     finally:
         srv.close()
@@ -2142,12 +2292,80 @@ def cmd_selftest() -> int:
     failed = [r for r in results if r.startswith("FAIL")]
     say("")
     for r in results:
-        if r.startswith(("PASS", "FAIL")):
+        if r.startswith(("PASS", "FAIL", "SKIP")):
             say("  " + r)
     say(f"\nclaude-classifier-docker self-test: {passed} passed, {len(failed)} failed.")
     say("Not automatic (check by hand): V9 policy in /status and no auto/bypass mode; "
-        "V12 WebSearch/WebFetch in a session; the OSC 52 clipboard test; V17/V18; the ZIS buttons.")
+        "V12 WebSearch/WebFetch in a session; the OSC 52 clipboard test; V17/V18.")
     return 1 if failed else 0
+
+
+# ─────────────────────────────── install ───────────────────────────────────
+BUILD_FILES = ("Dockerfile", ".dockerignore", "settings.json", "proxy/Dockerfile", "proxy/squid.conf")
+
+
+def _copy_lf(src: Path, dst: Path):
+    """Copy a file the containers read, with Linux line endings (a git checkout on
+    Windows may have given it Windows ones)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def bin_dir() -> Path:
+    if WINDOWS:
+        local = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
+        return local / "Programs" / "Classifier" / "bin"
+    return HOME / ".local" / "bin"
+
+
+def cmd_install() -> int:
+    """Install from this folder: what install.sh does on Linux, for Windows and macOS
+    (it works on Linux too, but install.sh also installs the Docker starter there)."""
+    here = Path(__file__).resolve().parent
+    missing = [f for f in BUILD_FILES + ("policy/managed-settings.json",) if not (here / f).is_file()]
+    if missing:
+        raise Refused("run --install from the launcher's own folder (inside Classifier); "
+                      "missing here: " + ", ".join(missing))
+    b = bin_dir()
+    b.mkdir(parents=True, exist_ok=True)
+    me = b / NAME
+    _copy_lf(Path(__file__).resolve(), me)
+    if WINDOWS:
+        (b / f"{NAME}.cmd").write_bytes(f'@"{sys.executable}" "{me}" %*\r\n'.encode("utf-8"))
+        say(f"Installed {me} and {b / (NAME + '.cmd')}")
+    else:
+        me.chmod(0o755)
+        say(f"Installed {me}")
+    for d in (CONF / "policy", CONF / "proxy", DATA):
+        d.mkdir(parents=True, exist_ok=True)
+    try:
+        DATA.chmod(0o700)
+    except OSError:
+        pass
+    for f in BUILD_FILES:
+        _copy_lf(here / f, CONF / f)
+    pol_src, pol = here / "policy" / "managed-settings.json", POLICY
+    if not pol.exists():
+        _copy_lf(pol_src, pol)
+        say(f"Installed the policy: {pol}")
+    elif pol.read_bytes() != pol_src.read_bytes().replace(b"\r\n", b"\n"):
+        say(f"Kept your policy ({pol}); review it with: {NAME} --policy")
+    if not ALLOWED_HOSTS.exists():
+        _copy_lf(here / "allowed-hosts.template.txt", ALLOWED_HOSTS)
+    if not HIDE_FILE.exists():
+        _copy_lf(here / "hide.template.txt", HIDE_FILE)
+    if not list_lines(DEFAULT_WS_FILE):
+        docs = HOME / "Documents" / "Classifier"
+        docs.mkdir(parents=True, exist_ok=True)
+        DEFAULT_WS_FILE.write_text(f"{docs}\n", encoding="utf-8")
+    say(f"Installed the build files and settings in {CONF}")
+    if not shutil.which("docker"):
+        say("NOTE: Docker is not installed; Review with Claude needs it. "
+            + (docker_desktop_hint() if WINDOWS or MACOS else
+               "Install: sudo apt install -y docker.io && sudo usermod -aG docker $USER"))
+    say("The first Review with Claude builds the two images (one time, about 5 minutes), "
+        f"or build them now with:  {NAME} --rebuild")
+    return 0
 
 
 # ─────────────────────────────── main ──────────────────────────────────────
@@ -2174,12 +2392,21 @@ def parse(argv):
     p.add_argument("--memory", action="store_true")
     p.add_argument("--policy", nargs="?", const="show")
     p.add_argument("--selftest", action="store_true")
+    p.add_argument("--install", action="store_true")
     p.add_argument("--_run", dest="run_id", help=argparse.SUPPRESS)
     p.add_argument("--_window", dest="window_run_id", help=argparse.SUPPRESS)
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
+    if WINDOWS:
+        # messages may go to a pipe (Classifier reads them) in a code page
+        # without "…" or "—": never fail over a character
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     args = parse(sys.argv[1:] if argv is None else argv)
     if args.help:
         say(__doc__.strip())
@@ -2206,6 +2433,8 @@ def main(argv=None) -> int:
             return cmd_allow(args.allow, args.keep)
         if args.selftest:
             return cmd_selftest()
+        if args.install:
+            return cmd_install()
         if args.upgrade and not (args.workspace or args.gui or args.shell):
             ensure_docker()
             reap_stale()

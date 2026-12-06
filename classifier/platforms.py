@@ -53,7 +53,7 @@ BLOCKERS = [
     (r"\bapt(-get)?\s+install\b", "L", "mentions apt install (Linux-only advice or setup)"),
     (r"['\"]/usr/share/|['\"]/usr/bin/|['\"]/etc/", "L", "fixed Linux system paths"),
     (r"['\"]/home/\w+", "L", "a hard-coded /home/ path"),
-    (r"\bxterm\b|\bgnome-terminal\b|\bkonsole\b", "L", "opens a Linux terminal"),
+    (r"\bxterm\b(?!-)|\bgnome-terminal\b|\bkonsole\b", "L", "opens a Linux terminal"),
     (r"^\s*import\s+(fcntl|termios|pwd|grp|resource|pty|tty)\b|^\s*from\s+(fcntl|termios|pwd|grp|resource|pty)\s+import",
      "U", "imports a Unix-only module"),
     (r"os\.fork\(|signal\.SIGKILL|os\.getuid\(|os\.killpg", "U", "Unix-only calls"),
@@ -165,18 +165,23 @@ def _guarded(text: str, pat: str) -> bool:
       try/except ImportError / shutil.which;
     * it is one of several alternative paths on one line (a list of places to
       look, e.g. SoundFont locations), not a single required path;
-    * it is advice in a message that also gives the macOS (Homebrew) advice."""
+    * it is advice in a message that also gives the macOS (Homebrew) advice;
+    * it is in a comment, or in a table of search patterns (a line that starts with
+      a regular expression such as (r"/proc/", ...)), not in what the code does."""
     lines = text.splitlines()
     hits = [i for i, ln in enumerate(lines) if re.search(pat, ln)]
     if not hits:
         return False
     guard = re.compile(r"sys\.platform|os\.name|platform\.system|except\s+(ImportError|"
                        r"ModuleNotFoundError|OSError|FileNotFoundError)|shutil\.which|"
-                       r"\b(IS_)?(WINDOWS|WIN32|MACOS|MAC|DARWIN|LINUX|PORTAUDIO)\b|brew install")
+                       r"\b(IS_)?(WINDOWS|WIN32|MACOS|MAC|DARWIN|LINUX|PORTAUDIO)\b|brew install|"
+                       r"runner\.os")
     for i in hits:
         if len(re.findall(r"[\"']/(usr|etc|opt)/[^\"']+[\"']", lines[i])) >= 2 or \
                 re.match(r"\s*(\w+\s*=\s*)?\[?\s*[\"']/(usr|etc|opt)/[^\"']+[\"']\s*[,\]]", lines[i]):
             continue              # an item in a list of places to look
+        if re.match(r"\s*(#|//)", lines[i]) or re.match(r"""\s*\(r?["']""", lines[i]):
+            continue              # a comment, or a row of a table of search patterns
         window = "\n".join(lines[max(0, i - 6):i + 6])
         if not guard.search(window):
             return False

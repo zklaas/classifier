@@ -10,14 +10,25 @@ provenance review named.
 from __future__ import annotations
 
 import re
+import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from . import model
 
 LICENCE_NAMES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md",
                  "LICENCE.txt", "COPYING", "COPYING.md", "COPYING.txt"]
-COMMON = Path("/usr/share/common-licenses")
+# Full licence texts: Debian and Ubuntu keep them in /usr/share/common-licenses; on
+# Windows, macOS and other Linux systems the official text is fetched once from the
+# licence's own site and kept in Classifier's data folder.
+COMMON = Path("/usr/share/common-licenses") if sys.platform.startswith("linux") else None
+OFFICIAL = {
+    "GPL-3": "https://www.gnu.org/licenses/gpl-3.0.txt",
+    "LGPL-3": "https://www.gnu.org/licenses/lgpl-3.0.txt",
+    "Apache-2.0": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "MPL-2.0": "https://www.mozilla.org/media/MPL/2.0/index.txt",
+}
 
 # Licences Classifier can write, and where the full text comes from.
 WRITABLE = {
@@ -191,6 +202,31 @@ def disclosure(licensor: str, ai: str, maker: str, name: str, spdx: str,
         "-------------------------------------------------------------------------------\n\n")
 
 
+def full_text(src: str) -> str:
+    """The full text of a licence ("GPL-3", "Apache-2.0"…): from the system's
+    common-licenses folder, else Classifier's own copy, else fetched once from the
+    licence's official site."""
+    if COMMON is not None and (COMMON / src).is_file():
+        return (COMMON / src).read_text(encoding="utf-8")
+    kept = model.DATA_DIR / "licence-texts" / src
+    if kept.is_file():
+        return kept.read_text(encoding="utf-8")
+    url = OFFICIAL.get(src)
+    if not url:
+        raise FileNotFoundError(f"no full text known for {src}")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Classifier"}),
+                                    timeout=30) as r:
+            text = r.read().decode("utf-8").replace("\r\n", "\n")
+    except OSError as e:
+        raise FileNotFoundError(f"the full text of {src} could not be fetched from {url}: {e}") from e
+    if len(text) < 2000:
+        raise FileNotFoundError(f"the full text of {src} from {url} looks incomplete")
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(text, encoding="utf-8")
+    return text
+
+
 def build(spdx: str, licensor: str, ai: str, maker: str, name: str,
           year: int | None = None, ai_use: str = "") -> str:
     year = year or int(time.strftime("%Y"))
@@ -203,10 +239,7 @@ def build(spdx: str, licensor: str, ai: str, maker: str, name: str,
     elif spdx == "BSD-3-Clause":
         body = BSD3_TEXT.format(year=year, holder=licensor)
     else:
-        f = COMMON / src
-        if not f.is_file():
-            raise FileNotFoundError(f"the full text of {spdx} is not on this system ({f})")
-        full = f.read_text(encoding="utf-8")
+        full = full_text(src)
         if spdx.startswith(("GPL", "LGPL")):
             later = spdx.endswith("or-later")
             kind = "Lesser General" if spdx.startswith("LGPL") else "General"
@@ -222,10 +255,10 @@ def build(spdx: str, licensor: str, ai: str, maker: str, name: str,
                     f"GNU {kind} Public License for more details.\n\n"
                     "-------------------------------------------------------------------------------\n\n"
                     + full)
-            if spdx.startswith("LGPL") and (COMMON / "GPL-3").is_file():
+            if spdx.startswith("LGPL"):
                 body += ("\n-------------------------------------------------------------------------------\n"
                          "The LGPL supplements the GNU General Public License, version 3:\n\n"
-                         + (COMMON / "GPL-3").read_text(encoding="utf-8"))
+                         + full_text("GPL-3"))
         else:
             body = f"Copyright {year} {licensor}\n\n" + full
     return f"SPDX-License-Identifier: {spdx}\n\n" + head + body

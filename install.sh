@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [ "$(uname -s)" != "Linux" ]; then
-  echo "Classifier is a Linux tool for developers and runs on Linux only." >&2
+  echo "This installer is for Linux. On Windows use install.ps1; on macOS install-macos.sh." >&2
   exit 1
 fi
 
@@ -36,10 +36,5 @@ else
   echo "Run it with:  classifier"
 fi
 
-# claude-classifier-docker: ZIS's claude-docker under its own name, for "Review with Claude".
-if [ -f "$HOME/Claude/ZIS/claude-docker/claude-docker" ]; then
-  python3 "$APP_DIR/claude-classifier-docker/make.py" || echo "NOTE: claude-classifier-docker was not installed."
-else
-  echo "NOTE: ZIS's claude-docker not found; 'Review with Claude' needs claude-classifier-docker:"
-  echo "  python3 $APP_DIR/claude-classifier-docker/make.py --zis /path/to/ZIS/claude-docker"
-fi
+# claude-classifier-docker, Classifier's own Claude container, for "Review with Claude".
+bash "$APP_DIR/claude-classifier-docker/install.sh" || echo "NOTE: claude-classifier-docker was not installed."

@@ -1,0 +1,11 @@
+# Files and folders to hide from claude-docker sessions, besides the built-in
+# credential patterns (.databrickscfg, .databricks/, .env*, *.env, *.pem, *.key,
+# .netrc, .git-credentials, *token*.json, *credential*) and the launch folder's
+# own .claude settings. A hidden file shows up EMPTY inside the container; a
+# hidden folder shows up with nothing in it. Each launch prints what it hid.
+#
+# One entry per line; lines starting with # are ignored.
+#   - an entry with a "/" is a path relative to the launch folder
+#     (e.g. docs/SECRETS.md)
+#   - an entry without one is a name pattern matched anywhere, up to 4 folders
+#     deep (e.g. *.msg)

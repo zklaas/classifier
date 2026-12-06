@@ -12,8 +12,10 @@ finding, and only the licensor's "Accept" turns one into a resolution.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from . import model
@@ -34,10 +36,94 @@ SCHEMA = """{
 }"""
 
 
+def _launcher_data() -> Path:
+    """claude-classifier-docker's data folder (its sign-in): the place the launcher
+    itself uses on this OS (see its _folders())."""
+    if model.WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or model.HOME / "AppData" / "Local") / LAUNCHER
+    if model.MACOS:
+        return model.HOME / "Library" / "Application Support" / LAUNCHER / "Data"
+    return model.HOME / ".local" / "share" / LAUNCHER
+
+
+CREDS = _launcher_data() / "credentials.json"
+# Windows: console programs started from Classifier (pythonw, no console) would each
+# flash a console window up unless told not to make one.
+NO_WINDOW = {"creationflags": 0x08000000} if model.WINDOWS else {}      # CREATE_NO_WINDOW
+
+
 def launcher() -> str | None:
-    return shutil.which(LAUNCHER) or (
-        str(Path.home() / ".local/bin" / LAUNCHER)
-        if (Path.home() / ".local/bin" / LAUNCHER).exists() else None)
+    """The installed launcher script, or None."""
+    q = model.bin_dir() / LAUNCHER
+    if model.WINDOWS or model.MACOS:
+        return str(q) if q.is_file() else None
+    return shutil.which(LAUNCHER) or (str(q) if q.exists() else None)
+
+
+def launcher_argv(console=False) -> list[str] | None:
+    """How to start the launcher, or None. On Windows and macOS it runs with this
+    Python: Windows can't run a script by its #! line, and an app opened from the
+    Finder may find no python3. console: Windows, for a window of its own:
+    python.exe, not the pythonw.exe the Start-menu shortcut runs Classifier with."""
+    exe = launcher()
+    if not exe:
+        return None
+    if not (model.WINDOWS or model.MACOS):
+        return [exe]
+    py = sys.executable
+    if console and model.WINDOWS and os.path.basename(py).lower() == "pythonw.exe":
+        con = os.path.join(os.path.dirname(py), "python.exe")
+        if os.path.isfile(con):
+            py = con
+    return [py, exe]
+
+
+def install_hint() -> str:
+    here = Path(__file__).resolve().parent.parent
+    if model.WINDOWS:
+        return f'powershell -ExecutionPolicy Bypass -File "{here / "install.ps1"}"'
+    if model.MACOS:
+        return f'bash "{here / "install-macos.sh"}"'
+    return f"bash {here / LAUNCHER / 'install.sh'}"
+
+
+def _open_window(argv, cwd, log=None):
+    """Start the launcher in a window of its own; returns a Popen that ends when that
+    window's Claude session ends.
+      Linux: the launcher's own xterm window (--gui), its messages in log.
+      Windows: a console window (python.exe running the launcher in terminal mode).
+      macOS: a Terminal window, through osascript, which waits until it is done (the
+      first time, macOS asks whether Classifier may control Terminal)."""
+    if model.WINDOWS:
+        if log:
+            Path(log).write_text("Claude runs in a window of its own; its messages are shown there.\n",
+                                 encoding="utf-8")
+        return subprocess.Popen(argv, cwd=str(cwd), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    if model.MACOS:
+        import shlex
+        if log:
+            Path(log).write_text("Claude runs in a Terminal window; its messages are shown there.\n",
+                                 encoding="utf-8")
+        cmd = f"cd {shlex.quote(str(cwd))} && exec {' '.join(shlex.quote(a) for a in argv)}"
+        script = ('on run argv\n'
+                  '  tell application "Terminal"\n'
+                  '    activate\n'
+                  '    set t to do script (item 1 of argv)\n'
+                  '    delay 3\n'
+                  '    repeat while busy of t\n'
+                  '      delay 2\n'
+                  '    end repeat\n'
+                  '  end tell\n'
+                  'end run')
+        return subprocess.Popen(["osascript", "-e", script, cmd], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    out = open(log, "w", encoding="utf-8") if log else subprocess.DEVNULL
+    try:
+        return subprocess.Popen([argv[0], "--gui", *argv[1:]], stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True, cwd=str(cwd))
+    finally:
+        if log:
+            out.close()
 
 
 SIGNIN_DIR = model.DATA_DIR / "signin"
@@ -49,9 +135,8 @@ def signin_state() -> tuple[str, str]:
     used, so a recently expired key is fine ('renews'); one unused for weeks
     may no longer renew ('expired')."""
     import time
-    creds = Path.home() / ".local/share" / LAUNCHER / "credentials.json"
     try:
-        o = json.loads(creds.read_text(encoding="utf-8")).get("claudeAiOauth", {})
+        o = json.loads(CREDS.read_text(encoding="utf-8")).get("claudeAiOauth", {})
     except (OSError, ValueError):
         return "none", "Claude sign-in: not signed in yet"
     exp = o.get("expiresAt", 0) / 1000
@@ -67,8 +152,7 @@ def signin_state() -> tuple[str, str]:
 
 def signin_expiry() -> float:
     try:
-        o = json.loads((Path.home() / ".local/share" / LAUNCHER / "credentials.json")
-                       .read_text(encoding="utf-8")).get("claudeAiOauth", {})
+        o = json.loads(CREDS.read_text(encoding="utf-8")).get("claudeAiOauth", {})
         return o.get("expiresAt", 0) / 1000
     except (OSError, ValueError):
         return 0.0
@@ -84,18 +168,15 @@ def login_note() -> str:
 
 def signin_launch():
     """Open the Claude window straight on /login, in an empty folder.  The new
-    sign-in is saved when that window is closed (shared with claude-docker)."""
-    exe = launcher()
-    if not exe:
+    sign-in is saved when that window is closed."""
+    argv = launcher_argv(console=True)
+    if not argv:
         raise FileNotFoundError(f"{LAUNCHER} is not installed")
     SIGNIN_DIR.mkdir(parents=True, exist_ok=True)
     (SIGNIN_DIR / "prompt.md").write_text("/login\n", encoding="utf-8")
     log = SIGNIN_DIR / "launch.log"
-    fh = open(log, "w", encoding="utf-8")
-    return subprocess.Popen([exe, "--gui", str(SIGNIN_DIR.resolve()), "--prompt-file",
-                             str((SIGNIN_DIR / "prompt.md").resolve())],
-                            stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                            start_new_session=True), log
+    return _open_window(argv + [str(SIGNIN_DIR.resolve()), "--prompt-file",
+                                str((SIGNIN_DIR / "prompt.md").resolve())], SIGNIN_DIR, log), log
 
 
 def brief(sw: dict, settings: dict) -> str:
@@ -178,19 +259,14 @@ def prepare(sw: dict, settings: dict) -> Path:
 
 def launch(sw: dict, settings: dict):
     """Start the review window; returns (Popen, log path)."""
-    exe = launcher()
-    if not exe:
-        raise FileNotFoundError(
-            f"{LAUNCHER} is not installed. Run: python3 "
-            f"{Path(__file__).resolve().parent.parent / 'claude-classifier-docker' / 'make.py'}")
+    argv = launcher_argv(console=True)
+    if not argv:
+        raise FileNotFoundError(f"{LAUNCHER} is not installed. Run:\n\n{install_hint()}")
     d = prepare(sw, settings)
     root = str(Path(sw["path"]).resolve())
     log = d / "launch.log"
-    fh = open(log, "w", encoding="utf-8")
-    proc = subprocess.Popen([exe, "--gui", root, "--write", str(d.resolve()),
-                             "--brief-file", str((d / "brief.md").resolve())],
-                            stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                            start_new_session=True)
+    proc = _open_window(argv + [root, "--write", str(d.resolve()),
+                                "--brief-file", str((d / "brief.md").resolve())], d, log)
     return proc, log
 
 

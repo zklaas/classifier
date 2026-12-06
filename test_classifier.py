@@ -679,5 +679,137 @@ class GitHubRules(unittest.TestCase):
         self.assertFalse([i for i in issues if i["action"]])
 
 
+
+class WindowsMacos(unittest.TestCase):
+    """Classifier and its claude-classifier-docker on Linux, Windows and macOS."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        lpath = Path(__file__).resolve().parent / "claude-classifier-docker" / "claude-classifier-docker"
+        loader = importlib.machinery.SourceFileLoader("cl_launcher_under_test", str(lpath))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.L = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.L)
+        self.saved = (model.WINDOWS, model.MACOS, self.L.WINDOWS, self.L.MACOS)
+        self.env = dict(os.environ)
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ.update(APPDATA=str(self.tmp / "Roaming"), LOCALAPPDATA=str(self.tmp / "Local"))
+
+    def tearDown(self):
+        model.WINDOWS, model.MACOS, self.L.WINDOWS, self.L.MACOS = self.saved
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def each_os(self):
+        for name, win, mac in (("Linux", False, False), ("Windows", True, False), ("macOS", False, True)):
+            model.WINDOWS, model.MACOS, self.L.WINDOWS, self.L.MACOS = win, mac, win, mac
+            yield name
+
+    def test_app_and_launcher_agree(self):
+        for name in self.each_os():
+            self.assertEqual(review._launcher_data(), self.L._folders()[1], name)
+            self.assertEqual(model.bin_dir(), self.L.bin_dir(), name)
+
+    def test_own_folders(self):
+        folders = {name: model._folders() for name in self.each_os()}
+        self.assertEqual(folders["Linux"][0], Path.home() / ".config" / "classifier")
+        self.assertEqual(folders["Windows"][0], self.tmp / "Roaming" / "Classifier")
+        self.assertEqual(folders["macOS"][0], Path.home() / "Library" / "Application Support" / "Classifier")
+
+    def test_review_window_per_os(self):
+        import subprocess
+        import sys
+        started = []
+        real_popen, real_launcher = subprocess.Popen, review.launcher
+        subprocess.Popen = lambda argv, **kw: started.append((list(argv), kw))
+        review.launcher = lambda: "/x/claude-classifier-docker"
+        d = self.tmp / "a folder"
+        d.mkdir()
+        try:
+            for name in self.each_os():
+                started.clear()
+                review._open_window(review.launcher_argv(console=True) + [str(d)], d, d / "launch.log")
+                argv, kw = started[0]
+                if name == "Linux":
+                    self.assertEqual(argv[:3], ["/x/claude-classifier-docker", "--gui", str(d)])
+                elif name == "Windows":
+                    self.assertEqual(argv[:2], [sys.executable, "/x/claude-classifier-docker"])
+                    self.assertIn("creationflags", kw)
+                else:
+                    self.assertEqual(argv[0], "osascript")
+                    self.assertIn("busy of t", argv[2])
+                    self.assertIn("'" + str(d) + "'", argv[-1])
+                    self.assertNotIn("--gui", argv[-1])
+        finally:
+            subprocess.Popen, review.launcher = real_popen, real_launcher
+
+    def test_macos_refusals(self):
+        self.L.WINDOWS, self.L.MACOS = False, True
+        for bad in ("/Users", "/Volumes/Backup", str(Path.home()), "/"):
+            self.assertIsNotNone(self.L.refused_workspace(Path(bad)), bad)
+        self.assertIsNone(self.L.refused_workspace(self.tmp / "a-software"))
+
+    def test_install_into_a_new_home(self):
+        import shutil
+        import subprocess
+        import sys
+        src = self.tmp / "launcher-src"
+        shutil.copytree(Path(__file__).resolve().parent / "claude-classifier-docker", src,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        sq = src / "proxy" / "squid.conf"
+        sq.write_bytes(sq.read_bytes().replace(b"\n", b"\r\n"))       # a Windows checkout
+        home = self.tmp / "home"
+        home.mkdir()
+        r = subprocess.run([sys.executable, str(src / "claude-classifier-docker"), "--install"],
+                           capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)))
+        conf = home / ".config" / "claude-classifier-docker"
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((home / ".local" / "bin" / "claude-classifier-docker").is_file())
+        self.assertTrue((conf / "policy" / "managed-settings.json").is_file())
+        self.assertNotIn(b"\r", (conf / "proxy" / "squid.conf").read_bytes())
+        self.assertEqual((conf / "default-workspace").read_text().strip(),
+                         str(home / "Documents" / "Classifier"))
+
+
+class LicenceTexts(unittest.TestCase):
+    def test_fetched_once_where_there_is_no_common_licences(self):
+        import io
+        import urllib.request
+        tmp = Path(tempfile.mkdtemp())
+        saved = (licences.COMMON, model.DATA_DIR, urllib.request.urlopen)
+        calls = []
+
+        def fake(req, timeout=0):
+            calls.append(req.full_url)
+            return io.BytesIO(("GNU GENERAL PUBLIC LICENSE\r\n" + "terms\r\n" * 600).encode())
+        licences.COMMON, model.DATA_DIR, urllib.request.urlopen = None, tmp, fake
+        try:
+            a = licences.full_text("GPL-3")
+            b = licences.full_text("GPL-3")
+        finally:
+            licences.COMMON, model.DATA_DIR, urllib.request.urlopen = saved
+        self.assertEqual(calls, ["https://www.gnu.org/licenses/gpl-3.0.txt"])
+        self.assertEqual(a, b)
+        self.assertNotIn("\r", a)
+        self.assertTrue((tmp / "licence-texts" / "GPL-3").is_file())
+
+
+class ScannerNotFooled(unittest.TestCase):
+    def test_comments_patterns_terminal_type_and_ci_steps(self):
+        tmp = Path(tempfile.mkdtemp())
+        d = make_soft(tmp, "s", {
+            "a.py": "# starts an xterm on Linux\nPATTERNS = [\n    (r\"/proc/\", \"L\"),\n]\n"
+                    "env = dict(TERM=\"xterm-256color\")\n",
+            "ci.py": "STEPS = [\n  \"if: runner.os == 'Linux'\",\n  \"run: sudo apt-get install -y libegl1\",\n]\n",
+        })
+        bl = platforms.review(d)["blockers"]
+        self.assertEqual(bl["Windows"], [], bl["Windows"])
+        self.assertEqual(bl["macOS"], [], bl["macOS"])
+        d2 = make_soft(tmp, "t", {"b.py": "import subprocess\nsubprocess.run(['xterm', '-e', 'sh'])\n"})
+        self.assertTrue(platforms.review(d2)["blockers"]["macOS"])
+
+
 if __name__ == "__main__":
     unittest.main()

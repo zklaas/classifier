@@ -20,7 +20,7 @@ import ast
 import re
 from pathlib import Path
 
-from . import scanner
+from . import model, scanner
 
 LEVELS = {
     "": "Automatic (use the suggestion)",
@@ -32,7 +32,7 @@ LEVELS = {
 SHORT = {"none": "None", "optional": "Optional part", "required": "Required",
          "for_ai": "For AI assistants", "": ""}
 
-# Python import name -> AI system.  Extend in ~/.config/classifier/ai-systems.json.
+# Python import name -> AI system.  Extend in ai-systems.json in Classifier's config folder.
 PY_MODULES = {
     # Anthropic
     "anthropic": "Claude (Anthropic API)", "claude_agent_sdk": "Claude (Agent SDK)",
@@ -122,7 +122,7 @@ TEXT_SIGNS = [
     (r"\bTOGETHER_API_KEY\b", "Together AI"), (r"\bREPLICATE_API_TOKEN\b", "Replicate"),
     (r"\bHF_TOKEN\b|\bHUGGINGFACEHUB_API_TOKEN\b", "Hugging Face (models or inference)"),
 ]
-USER_TABLE = Path.home() / ".config" / "classifier" / "ai-systems.json"
+USER_TABLE = model.CONFIG_DIR / "ai-systems.json"
 USER_TABLE_EXAMPLE = {
     "_help": "Add AI systems Classifier should recognise. python/js: import name -> "
              "system; text: regular expression -> system (matched in code, not comments).",
