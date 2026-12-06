@@ -8,8 +8,11 @@ through a proxy, a policy the session cannot change), but with
   - its own settings, policy, allow-list and hide-list in ~/.config/claude-classifier-docker
   - its own Claude login, sessions and held memory in ~/.local/share/claude-classifier-docker
   - Classifier's window class and icon
-  - the SAME Docker images as claude-docker (claude-docker:latest and
-    claude-docker-proxy:latest), so nothing has to be built twice.
+  - its OWN Docker images (claude-classifier-docker:latest and
+    claude-classifier-docker-proxy:latest), built from the Dockerfile copied into
+    its config.  They used to be claude-docker's own images, but a newer
+    claude-docker builds a different image layout under the same name, so each tool
+    rebuilt the shared image (a few minutes) whenever the other had used it last.
 
 It is generated, not hand-edited: re-run this after ZIS's claude-docker changes.
 
@@ -26,10 +29,10 @@ HERE = Path(__file__).resolve().parent
 NAME = "claude-classifier-docker"
 HOME = Path.home()
 
-# Tokens that must keep the original name: the shared images, and paths that
-# exist inside those images.
-PROTECT = ["claude-docker:latest", "claude-docker-proxy:latest", "/opt/claude-docker",
-           "claude_docker_layout"]
+# Tokens that must keep the original name: paths that exist inside the image, and
+# the Dockerfile's layout label.  The image names themselves are renamed, so
+# claude-classifier-docker builds and uses images of its own.
+PROTECT = ["/opt/claude-docker", "claude_docker_layout"]
 
 
 FIT = '''
@@ -100,10 +103,19 @@ def convert(src: str) -> str:
     if old not in src:
         raise SystemExit("make.py: claude-docker's showEvent changed; update the start-once fix")
     src = src.replace(old, new)
+    # The self-test's "a listed host is reachable" check (V1) and the Allow-a-host
+    # examples use www.tides.gc.ca, a host only ZIS needs; nothing lists it for
+    # Classifier, so V1 always failed.  Use docs.python.org instead, allowed for the
+    # self-test's own session only (Classifier's allow-list stays empty).
+    old = 'ns = argparse.Namespace(workspace=str(ws), write=["w"], allow_host=[],'
+    if old not in src or "www.tides.gc.ca" not in src:
+        raise SystemExit("make.py: claude-docker's self-test changed; update the test-host fix")
+    src = src.replace(old, old.replace("allow_host=[]", 'allow_host=["docs.python.org"]'))
+    src = src.replace("www.tides.gc.ca", "docs.python.org")
     # Say what this copy is, under the original docstring's first line.
     src = re.sub(r'^("""claude-classifier-docker[^\n]*\n)',
                  r'\1\n(Generated from ZIS claude-docker by Classifier/claude-classifier-docker/'
-                 r'make.py: its own config and policy; the sign-in and images of claude-docker.)\n',
+                 r'make.py: its own config, policy and images; the sign-in of claude-docker.)\n',
                  src, count=1, flags=re.M)
     return src
 

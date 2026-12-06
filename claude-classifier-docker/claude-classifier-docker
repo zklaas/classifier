@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claude-classifier-docker — run Claude Code in a locked-down Docker container.
 
-(Generated from ZIS claude-docker by Classifier/claude-classifier-docker/make.py: its own config and policy; the sign-in and images of claude-docker.)
+(Generated from ZIS claude-docker by Classifier/claude-classifier-docker/make.py: its own config, policy and images; the sign-in of claude-docker.)
 
 Usage:
   claude-classifier-docker                  Claude in this terminal, on the local folder
@@ -87,9 +87,9 @@ MODEL_FILE = CONF / "model"
 HOST_PROJECTS = HOME / ".claude" / "projects" / "-workspace"   # Docker transcripts
 APPROVED_MEMORY = HOST_PROJECTS / "memory"
 
-IMAGE = "claude-docker:latest"
+IMAGE = "claude-classifier-docker:latest"
 IMAGE_LAYOUT = "2"                 # the Dockerfile's claude_docker_layout label"
-PROXY_IMAGE = "claude-docker-proxy:latest"
+PROXY_IMAGE = "claude-classifier-docker-proxy:latest"
 LABEL = "claude-classifier-docker.run"
 BUILTIN_MODEL = "claude-opus-5-5"
 ANTHROPIC_HOSTS = ["api.anthropic.com", "claude.ai", "platform.claude.com"]
@@ -1455,7 +1455,7 @@ def run_window(run_id) -> int:
             self.setWindowTitle("Allow a host")
             self.setMinimumWidth(460)
             lay = QVBoxLayout(self)
-            lay.addWidget(plain("Host name to allow (exact, e.g. www.tides.gc.ca). "
+            lay.addWidget(plain("Host name to allow (exact, e.g. docs.python.org). "
                                 "Every allowed host is a place data could be sent to."))
             self.edit = QLineEdit(host)
             lay.addWidget(self.edit)
@@ -1471,7 +1471,7 @@ def run_window(run_id) -> int:
         h = host.strip().lower()
         if not HOST_RE.match(h):
             QMessageBox.warning(parent, "Not a host name",
-                                "That is not a host name (e.g. www.tides.gc.ca).")
+                                "That is not a host name (e.g. docs.python.org).")
             return False
         cmd_allow(h, keep)
         QMessageBox.information(
@@ -2005,7 +2005,7 @@ ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1${2:+ — $2}"; }
 P="$HTTPS_PROXY"
 c=$(curl -s -o /dev/null -w '%{http_code}' -m 20 https://api.anthropic.com/ 2>&1); [ "$c" != "000" ] && ok "V1 api.anthropic.com reachable through the proxy ($c)" || bad "V1 api.anthropic.com" "$c"
-c=$(curl -s -o /dev/null -w '%{http_code}' -m 20 https://www.tides.gc.ca/ 2>&1); [ "$c" != "000" ] && ok "V1 a listed host (www.tides.gc.ca) reachable ($c)" || bad "V1 www.tides.gc.ca" "$c"
+c=$(curl -s -o /dev/null -w '%{http_code}' -m 20 https://docs.python.org/ 2>&1); [ "$c" != "000" ] && ok "V1 a listed host (docs.python.org) reachable ($c)" || bad "V1 docs.python.org" "$c"
 e=$(curl -sS -o /dev/null -m 20 https://pypi.org/ 2>&1); echo "$e" | grep -q 403 && ok "V2 unlisted pypi.org refused by the proxy (403)" || bad "V2 pypi.org" "$e"
 curl -s -o /dev/null -m 8 --noproxy '*' https://pypi.org/ && bad "V2 direct route exists" || ok "V2 no direct route (--noproxy)"
 e=$(curl -sS -o /dev/null -m 10 -p -x "$P" http://api.anthropic.com:22/ 2>&1); echo "$e" | grep -q 403 && ok "V2 CONNECT to port 22 of an allowed host refused" || bad "V2 port 22" "$e"
@@ -2056,7 +2056,7 @@ def cmd_selftest() -> int:
     addrs = subprocess.run(["hostname", "-I"], text=True, capture_output=True).stdout.split()
     addrs = list(dict.fromkeys([a for a in addrs if ":" not in a] + ["172.17.0.1"]))
     targets = " ".join(f"{a}:{port}" for a in addrs)
-    ns = argparse.Namespace(workspace=str(ws), write=["w"], allow_host=[], prompt_file=None,
+    ns = argparse.Namespace(workspace=str(ws), write=["w"], allow_host=["docs.python.org"], prompt_file=None,
                             brief_file=None, settings_file=None, model=None, gui=False,
                             shell=False, upgrade=False)
     pending_before = {p.name for p in pending_sets()}

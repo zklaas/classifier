@@ -138,9 +138,11 @@ catalogue --publish` does it by hand).
 ## claude-classifier-docker
 
 `claude-classifier-docker/make.py` generates it from ZIS's `claude-docker`: same
-lock-down, same Docker images and the same Claude sign-in (its credentials file is a
-link to claude-docker's; `--own-login` keeps a separate one), its own config, policy
-and session data. Windows are sized to fit the screen. Re-run `make.py` after ZIS's
+lock-down and the same Claude sign-in (its credentials file is a link to
+claude-docker's; `--own-login` keeps a separate one), its own config, policy, session
+data and Docker images (`claude-classifier-docker:latest` and
+`claude-classifier-docker-proxy:latest`, so a newer claude-docker rebuilding its own
+image never forces Classifier's to be rebuilt, or the other way round). Windows are sized to fit the screen. Re-run `make.py` after ZIS's
 claude-docker changes. make.py also fixes a ZIS quirk on GNOME/Wayland: the window
 could start two terminals (one half-size on top). **Sign in to Claude…** (Provenance
 tab, `classifier/signin.py`) signs in without the terminal: it runs Claude on `/login`
