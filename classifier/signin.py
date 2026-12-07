@@ -117,33 +117,62 @@ class Session:
             raise RuntimeError("No sign-in link appeared:\n" + self.recent())
         return link
 
-    def finish(self, code: str) -> tuple[bool, str]:
-        """Give Claude the code, end the session, and judge by the saved sign-in.
+    def _session_creds(self, since):
+        """The running session's new sign-in file, written the moment Claude
+        accepts the code (the launcher copies it to CREDS when the session ends)."""
+        for f in (review.CREDS.parent / "run").glob("*/config/.credentials.json"):
+            try:
+                if f.stat().st_mtime >= since and f.stat().st_size > 0:
+                    return f
+            except OSError:
+                pass
+        return None
 
-        Claude's on-screen wording is not relied on (a first version misread a
-        successful sign-in as a failure): success means the session ended and
-        left a newer, unexpired sign-in behind."""
+    def finish(self, code: str) -> tuple[bool, str]:
+        """Give Claude the code, wait until it is accepted, end the session so the
+        launcher saves the sign-in, and judge by the saved sign-in.
+
+        The code and its Enter are typed apart: arriving in one piece they read as a
+        paste and the code is never submitted (the old hang after "Finish signing
+        in", fixed 2026-12-07). Acceptance is judged by the session's sign-in file,
+        not Claude's on-screen wording."""
         before = review.signin_expiry()
-        code = code.strip()
-        os.write(self.fd, code.encode() + b"\r")
+        t0 = time.time() - 1
+        self._keys(code.strip().encode(), 1.0)
+        self._keys(b"\r", 0.5)
         self.log("Checking the code with Claude…")
-        hit = self._read(60, r"(?i)login successful|logged in|success|"
-                             r"invalid code|invalid_grant|oauth error|failed to")
+        accepted, bad, pressed = False, None, 1
+        end = time.time() + 90
+        while time.time() < end and self.proc.poll() is None:
+            hit = self._read(1.5, r"(?i)invalid code|invalid_grant|oauth error|failed to|"
+                                  r"login successful|logged in")
+            if self._session_creds(t0):
+                accepted = True
+                break
+            if hit and re.search(r"(?i)invalid|oauth error|failed", hit):
+                bad = hit
+                break
+            if pressed < 3 and time.time() - t0 > 12 * pressed:   # still waiting: Enter again
+                pressed += 1
+                self._keys(b"\r", 0.3)
         screen = self.recent(400)
-        self.log("Saving the sign-in…")
-        self._read(2)
-        os.write(self.fd, b"\r")                # "Press Enter to continue", if shown
-        self._read(2)
+        if accepted:
+            self.log("Signed in. Saving the sign-in…")
+            self._read(2)
+            self._keys(b"\r", 0.5)          # "Press Enter to continue", if shown
         self._quit()
         state, text = review.signin_state()
         if state in ("ok", "renews") and review.signin_expiry() > before:
             return True, text
         if state == "ok":
             return True, text + " (it was already current)"
-        why = ("Claude did not accept the code. Codes work once and only for a few "
-               "minutes: close this window and start again." if hit and re.search(
-                   r"(?i)invalid|oauth error|failed", hit) else
-               "The sign-in was not saved.")
+        if bad:
+            why = ("Claude did not accept the code. Codes work once and only for a few "
+                   "minutes: close this window and start again.")
+        elif accepted:
+            why = "Claude accepted the code, but the sign-in was not saved."
+        else:
+            why = "Claude did not confirm the sign-in within 90 seconds."
         return False, why + "\n\nLast thing Claude showed:\n" + screen
 
     def _keys(self, data: bytes, pause=0.6):
