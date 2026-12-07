@@ -185,33 +185,39 @@ class Session:
             return
         self._read(pause)
 
+    def _wait_exit(self, seconds):
+        """Wait for the session to end, reading its output meanwhile: an unread
+        pseudo-terminal fills up, and Claude, blocked writing to it, never acts on
+        /exit (the slow "Saving the sign-in…" fixed 2026-12-07)."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if self.proc.poll() is not None:
+                return True
+            self._read(0.5)
+        return self.proc.poll() is not None
+
     def _quit(self):
         """End Claude so the launcher saves the sign-in: /exit, then Ctrl+C twice,
         then SIGTERM to the launcher (which also saves it as it cleans up)."""
         if not self.proc or self.proc.poll() is not None:
             return
+        self.log("Closing Claude…")
         self._keys(b"\x1b")                     # out of any menu
         self._keys(b"\x15", 0.3)                # clear the prompt line (Ctrl+U)
         self._keys(b"/exit", 0.8)
         self._keys(b"\r", 0.3)
-        try:
-            self.proc.wait(timeout=20)
+        if self._wait_exit(10):
             return
-        except subprocess.TimeoutExpired:
-            pass
-        self.log("Closing Claude…")
         self._keys(b"\x03", 0.8)                # Ctrl+C twice: Claude Code's own quit
         self._keys(b"\x03", 0.3)
-        try:
-            self.proc.wait(timeout=20)
+        if self._wait_exit(8):
             return
-        except subprocess.TimeoutExpired:
-            pass
+        self.log("Stopping Claude's container…")
         try:
             os.killpg(self.proc.pid, signal.SIGTERM)
-            self.proc.wait(timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except OSError:
+            return
+        self._wait_exit(30)
 
     def stop(self):
         """Cancel (or finish): end Claude; the launcher saves any sign-in and
